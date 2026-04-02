@@ -1,0 +1,231 @@
+
+<style>
+#cg{display:flex;flex-direction:column;align-items:center;padding:1rem 0;gap:8px;font-family:var(--font-sans);user-select:none}
+#cg-title{font-size:22px;font-weight:500;color:var(--color-text-primary);letter-spacing:-0.3px}
+#cg-hud{display:flex;gap:16px;font-size:13px;color:var(--color-text-secondary)}
+#cg-hud b{color:var(--color-text-primary);font-weight:500}
+#cg-canvas{border-radius:12px;border:0.5px solid var(--color-border-tertiary);display:block;touch-action:none;max-width:100%}
+#cg-btns{display:flex;gap:8px}
+#cg-info{font-size:12px;color:var(--color-text-secondary);text-align:center}
+#dpad{display:none;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,44px);gap:4px;margin-top:4px}
+#dpad button{width:44px;height:44px;font-size:18px;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+@media(max-width:600px){#dpad{display:grid}}
+</style>
+
+<div id="cg">
+  <div id="cg-title">🍬 Candy Crushed</div>
+  <div id="cg-hud">
+    Score: <b id="cg-s">0</b> &nbsp;|&nbsp; Lives: <b id="cg-l">❤️❤️❤️</b> &nbsp;|&nbsp; Level: <b id="cg-lv">1</b>
+  </div>
+  <canvas id="cg-canvas"></canvas>
+  <div id="cg-btns">
+    <button id="btn-s" onclick="cgGo()">▶ Start Game</button>
+    <button id="btn-r" style="display:none" onclick="cgGo()">↺ Play Again</button>
+  </div>
+  <div id="cg-info">Arrow keys / WASD to move · Collect candy · Avoid the girl!</div>
+  <div id="dpad">
+    <div></div>
+    <button id="dp-u">↑</button><div></div>
+    <button id="dp-l">←</button>
+    <button id="dp-d">↓</button>
+    <button id="dp-r">→</button>
+    <div></div><div></div><div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+const CVS=document.getElementById('cg-canvas');
+const ctx=CVS.getContext('2d');
+const CELL=32,COLS=17,ROWS=14;
+CVS.width=COLS*CELL; CVS.height=ROWS*CELL;
+const W=CVS.width,H=CVS.height;
+const EF=sz=>`${sz}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif`;
+const CANDIES=['🍬','🍭','🍫','🧁','🍡','🍩','🍪','🎂'];
+
+let gs,keys={},raf=null,on=false;
+
+document.addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault();
+});
+document.addEventListener('keyup',e=>{keys[e.key]=false;});
+
+// D-pad
+['dp-u','dp-d','dp-l','dp-r'].forEach((id,i)=>{
+  const el=document.getElementById(id);
+  const k=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'][i];
+  el.addEventListener('touchstart',e=>{keys[k]=true;e.preventDefault();},{passive:false});
+  el.addEventListener('touchend',e=>{keys[k]=false;e.preventDefault();},{passive:false});
+  el.addEventListener('mousedown',()=>keys[k]=true);
+  el.addEventListener('mouseup',()=>keys[k]=false);
+});
+
+// Swipe
+let tx=null;
+CVS.addEventListener('touchstart',e=>{tx={x:e.touches[0].clientX,y:e.touches[0].clientY};e.preventDefault();},{passive:false});
+CVS.addEventListener('touchend',e=>{
+  if(!tx)return;
+  const dx=e.changedTouches[0].clientX-tx.x,dy=e.changedTouches[0].clientY-tx.y;
+  tx=null;
+  if(Math.abs(dx)<12&&Math.abs(dy)<12)return;
+  const k=Math.abs(dx)>Math.abs(dy)?(dx>0?'ArrowRight':'ArrowLeft'):(dy>0?'ArrowDown':'ArrowUp');
+  keys[k]=true;setTimeout(()=>{keys[k]=false;},150);
+},{passive:false});
+
+function rr(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();
+}
+
+function spawn(s){
+  for(let i=0;i<80;i++){
+    const x=Math.floor(Math.random()*COLS),y=Math.floor(Math.random()*ROWS);
+    if(x===s.boy.x&&y===s.boy.y)continue;
+    if(x===s.girl.x&&y===s.girl.y)continue;
+    if(s.cs.some(c=>c.x===x&&c.y===y))continue;
+    s.cs.push({x,y,t:CANDIES[Math.floor(Math.random()*CANDIES.length)],born:performance.now()});
+    return;
+  }
+}
+
+function initGs(){
+  return{boy:{x:1,y:1},girl:{x:COLS-2,y:ROWS-2},cs:[],score:0,lives:3,level:1,
+    phase:'idle',lm:0,lg:0,ls:0,mi:130,gi:220,si:2800};
+}
+
+function draw(s,now){
+  ctx.clearRect(0,0,W,H);
+  // BG
+  ctx.fillStyle='#FFF0F8';rr(0,0,W,H,12);ctx.fill();
+  // Polka dots
+  ctx.fillStyle='#FFD6EC';
+  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){
+    ctx.beginPath();ctx.arc(c*CELL+CELL/2,r*CELL+CELL/2,1.5,0,Math.PI*2);ctx.fill();
+  }
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  // Candies
+  ctx.font=EF(Math.floor(CELL*.68));
+  for(const c of s.cs){
+    const b=Math.sin((now-c.born)/380)*2.5;
+    ctx.fillText(c.t,c.x*CELL+CELL/2,c.y*CELL+CELL/2+b);
+  }
+  // Girl
+  if(s.phase!=='caught'){
+    ctx.font=EF(Math.floor(CELL*.82));
+    ctx.fillText('👧',s.girl.x*CELL+CELL/2,s.girl.y*CELL+CELL/2);
+  }
+  // Boy (blink when caught)
+  if(s.phase!=='caught'||Math.floor(now/110)%2===0){
+    ctx.font=EF(Math.floor(CELL*.82));
+    ctx.fillText('👦',s.boy.x*CELL+CELL/2,s.boy.y*CELL+CELL/2);
+  }
+  // Overlays
+  if(s.phase==='idle'){
+    ctx.fillStyle='rgba(255,240,248,0.88)';rr(0,0,W,H,12);ctx.fill();
+    ctx.font=EF(52);ctx.textAlign='center';ctx.fillText('🍭',W/2,H/2-52);
+    ctx.font='bold 26px sans-serif';ctx.fillStyle='#B5005E';ctx.fillText('Candy Crushed',W/2,H/2+8);
+    ctx.font='14px sans-serif';ctx.fillStyle='#7A0040';ctx.fillText('Collect candy · Avoid the girl!',W/2,H/2+38);
+  }
+  if(s.phase==='caught'){
+    ctx.fillStyle='rgba(255,80,150,0.12)';rr(0,0,W,H,12);ctx.fill();
+    ctx.font='bold 24px sans-serif';ctx.fillStyle='#B5005E';ctx.textAlign='center';
+    ctx.fillText('💔 Caught! Respawning...',W/2,H/2);
+  }
+  if(s.phase==='gameover'){
+    ctx.fillStyle='rgba(255,240,248,0.93)';rr(0,0,W,H,12);ctx.fill();
+    ctx.font=EF(44);ctx.textAlign='center';ctx.fillText('💔',W/2,H/2-68);
+    ctx.font='bold 28px sans-serif';ctx.fillStyle='#B5005E';ctx.fillText('Candy Crushed!',W/2,H/2-16);
+    ctx.font='20px sans-serif';ctx.fillStyle='#7A0040';ctx.fillText('Final Score: '+s.score,W/2,H/2+22);
+    ctx.font='14px sans-serif';ctx.fillText('She got you every time 😅',W/2,H/2+52);
+  }
+}
+
+function loop(now){
+  if(!gs||gs.phase==='idle'||gs.phase==='gameover')return;
+  if(gs.phase==='playing'){
+    // Move boy
+    if(now-gs.lm>=gs.mi){
+      let nx=gs.boy.x,ny=gs.boy.y,moved=false;
+      if(keys['ArrowLeft']||keys['a']||keys['A']){nx--;moved=true;}
+      else if(keys['ArrowRight']||keys['d']||keys['D']){nx++;moved=true;}
+      else if(keys['ArrowUp']||keys['w']||keys['W']){ny--;moved=true;}
+      else if(keys['ArrowDown']||keys['s']||keys['S']){ny++;moved=true;}
+      if(moved){
+        gs.boy.x=Math.max(0,Math.min(COLS-1,nx));
+        gs.boy.y=Math.max(0,Math.min(ROWS-1,ny));
+        gs.lm=now;
+      }
+    }
+    // Move girl
+    if(now-gs.lg>=gs.gi){
+      gs.lg=now;
+      const dx=gs.boy.x-gs.girl.x,dy=gs.boy.y-gs.girl.y;
+      if(Math.random()<0.12){
+        const d=[[-1,0],[1,0],[0,-1],[0,1]][Math.floor(Math.random()*4)];
+        gs.girl.x=Math.max(0,Math.min(COLS-1,gs.girl.x+d[0]));
+        gs.girl.y=Math.max(0,Math.min(ROWS-1,gs.girl.y+d[1]));
+      } else if(Math.abs(dx)>=Math.abs(dy)){
+        gs.girl.x=Math.max(0,Math.min(COLS-1,gs.girl.x+Math.sign(dx)));
+      } else {
+        gs.girl.y=Math.max(0,Math.min(ROWS-1,gs.girl.y+Math.sign(dy)));
+      }
+    }
+    // Spawn candy
+    if(now-gs.ls>=gs.si){gs.ls=now;if(gs.cs.length<8)spawn(gs);}
+    // Pickup
+    const ci=gs.cs.findIndex(c=>c.x===gs.boy.x&&c.y===gs.boy.y);
+    if(ci!==-1){
+      gs.cs.splice(ci,1);
+      gs.score+=10+(gs.level-1)*5;
+      document.getElementById('cg-s').textContent=gs.score;
+      const nl=Math.floor(gs.score/80)+1;
+      if(nl>gs.level){
+        gs.level=nl;
+        gs.gi=Math.max(75,220-(gs.level-1)*18);
+        gs.mi=Math.max(85,130-(gs.level-1)*4);
+        document.getElementById('cg-lv').textContent=gs.level;
+      }
+      if(gs.cs.length<3)spawn(gs);
+    }
+    // Catch
+    if(gs.girl.x===gs.boy.x&&gs.girl.y===gs.boy.y){
+      gs.lives--;
+      document.getElementById('cg-l').textContent=gs.lives>0?'❤️'.repeat(gs.lives):'💔';
+      if(gs.lives<=0){
+        gs.phase='gameover';on=false;
+        document.getElementById('btn-s').style.display='none';
+        document.getElementById('btn-r').style.display='inline-block';
+        draw(gs,now);return;
+      }
+      gs.phase='caught';draw(gs,now);
+      setTimeout(()=>{
+        if(!gs)return;
+        gs.boy={x:1,y:1};gs.girl={x:COLS-2,y:ROWS-2};
+        gs.phase='playing';raf=requestAnimationFrame(loop);
+      },1400);return;
+    }
+  }
+  draw(gs,now);
+  raf=requestAnimationFrame(loop);
+}
+
+window.cgGo=function(){
+  if(raf)cancelAnimationFrame(raf);
+  gs=initGs();gs.phase='playing';on=true;
+  for(let i=0;i<4;i++)spawn(gs);
+  gs.ls=performance.now();
+  document.getElementById('cg-s').textContent='0';
+  document.getElementById('cg-l').textContent='❤️❤️❤️';
+  document.getElementById('cg-lv').textContent='1';
+  document.getElementById('btn-s').style.display='none';
+  document.getElementById('btn-r').style.display='none';
+  raf=requestAnimationFrame(loop);
+};
+
+gs=initGs();draw(gs,0);
+})();
+</script>
