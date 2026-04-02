@@ -20,9 +20,9 @@
   <canvas id="cg-canvas"></canvas>
   <div id="cg-btns">
     <button id="btn-s" onclick="cgGo()">▶ Start Game</button>
-    <button id="btn-r" style="display:none" onclick="cgGo()">↺ Play Again</button>
+    <button id="btn-r" style="display:none" onclick="cgGo()">↺ Try Again</button>
   </div>
-  <div id="cg-info">Arrow keys / WASD to move · Collect candy · Avoid the girl!</div>
+  <div id="cg-info">Arrow keys / WASD to move · Collect candy · Avoid the wife!</div>
   <div id="dpad">
     <div></div>
     <button id="dp-u">↑</button><div></div>
@@ -43,6 +43,15 @@ const W=CVS.width,H=CVS.height;
 const EF=sz=>`${sz}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",serif`;
 const CANDIES=['🍬','🍭','🍫','🧁','🍡','🍩','🍪','🎂'];
 
+// Wife anger phrases shown on catch
+const CATCH_MSGS=[
+  'WHERE WERE YOU?!',
+  'IS THAT CANDY?!',
+  'WE TALKED ABOUT THIS!',
+  'NOT AGAIN!!',
+  '😤 GOT YOU!',
+];
+
 let gs,keys={},raf=null,on=false;
 
 document.addEventListener('keydown',e=>{
@@ -51,7 +60,6 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('keyup',e=>{keys[e.key]=false;});
 
-// D-pad
 ['dp-u','dp-d','dp-l','dp-r'].forEach((id,i)=>{
   const el=document.getElementById(id);
   const k=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'][i];
@@ -61,7 +69,6 @@ document.addEventListener('keyup',e=>{keys[e.key]=false;});
   el.addEventListener('mouseup',()=>keys[k]=false);
 });
 
-// Swipe
 let tx=null;
 CVS.addEventListener('touchstart',e=>{tx={x:e.touches[0].clientX,y:e.touches[0].clientY};e.preventDefault();},{passive:false});
 CVS.addEventListener('touchend',e=>{
@@ -85,7 +92,7 @@ function spawn(s){
   for(let i=0;i<80;i++){
     const x=Math.floor(Math.random()*COLS),y=Math.floor(Math.random()*ROWS);
     if(x===s.boy.x&&y===s.boy.y)continue;
-    if(x===s.girl.x&&y===s.girl.y)continue;
+    if(x===s.wife.x&&y===s.wife.y)continue;
     if(s.cs.some(c=>c.x===x&&c.y===y))continue;
     s.cs.push({x,y,t:CANDIES[Math.floor(Math.random()*CANDIES.length)],born:performance.now()});
     return;
@@ -93,54 +100,153 @@ function spawn(s){
 }
 
 function initGs(){
-  return{boy:{x:1,y:1},girl:{x:COLS-2,y:ROWS-2},cs:[],score:0,lives:3,level:1,
-    phase:'idle',lm:0,lg:0,ls:0,mi:130,gi:220,si:2800};
+  return{boy:{x:1,y:1},wife:{x:COLS-2,y:ROWS-2},cs:[],score:0,lives:3,level:1,
+    phase:'idle',lm:0,lg:0,ls:0,mi:130,gi:190,si:2800,
+    angerPulse:0,catchMsg:'',wifeRageFrame:0};
+}
+
+// BFS pathfinding for the wife — she finds the REAL shortest path
+function bfsMove(s){
+  const sx=s.wife.x,sy=s.wife.y,tx=s.boy.x,ty=s.boy.y;
+  if(sx===tx&&sy===ty)return;
+  const visited=new Uint8Array(COLS*ROWS);
+  const prev=new Int16Array(COLS*ROWS).fill(-1);
+  const q=[sy*COLS+sx];
+  visited[sy*COLS+sx]=1;
+  const dirs=[[-1,0],[1,0],[0,-1],[0,1]];
+  let found=false;
+  while(q.length){
+    const cur=q.shift();
+    const cx=cur%COLS,cy=Math.floor(cur/COLS);
+    if(cx===tx&&cy===ty){found=true;break;}
+    for(const [dx,dy] of dirs){
+      const nx=cx+dx,ny=cy+dy;
+      if(nx<0||nx>=COLS||ny<0||ny>=ROWS)continue;
+      const ni=ny*COLS+nx;
+      if(!visited[ni]){visited[ni]=1;prev[ni]=cur;q.push(ni);}
+    }
+  }
+  if(!found)return;
+  // Trace back to find first step
+  let cur=ty*COLS+tx;
+  let prev2=-1;
+  while(prev[cur]!==-1&&prev[cur]!==sy*COLS+sx){prev2=prev[cur];cur=prev[cur];}
+  // cur is now the first step from wife toward boy (or dest if 1 step away)
+  const step=prev[ty*COLS+tx]===sy*COLS+sx?ty*COLS+tx:cur;
+  s.wife.x=step%COLS;
+  s.wife.y=Math.floor(step/COLS);
 }
 
 function draw(s,now){
   ctx.clearRect(0,0,W,H);
-  // BG
-  ctx.fillStyle='#FFF0F8';rr(0,0,W,H,12);ctx.fill();
+
+  // BG — red-tinted when wife is close
+  const dist=Math.abs(s.wife.x-s.boy.x)+Math.abs(s.wife.y-s.boy.y);
+  const danger=Math.max(0,1-(dist/12));
+  const r=Math.round(255);
+  const g=Math.round(240-danger*80);
+  const b=Math.round(248-danger*120);
+  ctx.fillStyle=`rgb(${r},${g},${b})`;
+  rr(0,0,W,H,12);ctx.fill();
+
   // Polka dots
-  ctx.fillStyle='#FFD6EC';
-  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){
-    ctx.beginPath();ctx.arc(c*CELL+CELL/2,r*CELL+CELL/2,1.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=`rgba(255,${Math.round(214-danger*80)},${Math.round(236-danger*100)},1)`;
+  for(let c=0;c<COLS;c++)for(let r2=0;r2<ROWS;r2++){
+    ctx.beginPath();ctx.arc(c*CELL+CELL/2,r2*CELL+CELL/2,1.5,0,Math.PI*2);ctx.fill();
   }
+
   ctx.textAlign='center';ctx.textBaseline='middle';
+
   // Candies
   ctx.font=EF(Math.floor(CELL*.68));
   for(const c of s.cs){
-    const b=Math.sin((now-c.born)/380)*2.5;
-    ctx.fillText(c.t,c.x*CELL+CELL/2,c.y*CELL+CELL/2+b);
+    const bv=Math.sin((now-c.born)/380)*2.5;
+    ctx.fillText(c.t,c.x*CELL+CELL/2,c.y*CELL+CELL/2+bv);
   }
-  // Girl
+
+  // Wife — scary pulsing red aura when close
+  const wifeX=s.wife.x*CELL+CELL/2, wifeY=s.wife.y*CELL+CELL/2;
   if(s.phase!=='caught'){
+    // Anger aura
+    const auraSize=CELL*(0.7+danger*0.8+Math.sin(now/120)*0.15*danger);
+    const grad=ctx.createRadialGradient(wifeX,wifeY,2,wifeX,wifeY,auraSize);
+    grad.addColorStop(0,`rgba(255,0,60,${0.35+danger*0.3})`);
+    grad.addColorStop(1,'rgba(255,0,60,0)');
+    ctx.fillStyle=grad;
+    ctx.beginPath();ctx.arc(wifeX,wifeY,auraSize,0,Math.PI*2);ctx.fill();
+
+    // Anger steam puffs when close
+    if(danger>0.4){
+      ctx.font=EF(14);
+      const puff=Math.floor(now/300)%3;
+      const offsets=[[-14,-26],[0,-30],[14,-26]];
+      for(let i=0;i<3;i++){
+        if(i<=puff){
+          ctx.globalAlpha=0.7-(puff-i)*0.25;
+          ctx.fillText('💢',wifeX+offsets[i][0],wifeY+offsets[i][1]);
+        }
+      }
+      ctx.globalAlpha=1;
+    }
+
+    // Wife emoji — slightly enlarged when enraged
+    const wifeScale=1+danger*0.18;
+    ctx.save();
+    ctx.translate(wifeX,wifeY);
+    ctx.scale(wifeScale,wifeScale);
     ctx.font=EF(Math.floor(CELL*.82));
-    ctx.fillText('👧',s.girl.x*CELL+CELL/2,s.girl.y*CELL+CELL/2);
+    ctx.fillText('👩',0,0);
+    ctx.restore();
+
+    // Rolling pin weapon when very close
+    if(danger>0.65){
+      ctx.save();
+      ctx.translate(wifeX+CELL*0.5,wifeY-CELL*0.3);
+      ctx.rotate(Math.sin(now/80)*0.6-0.4);
+      ctx.font=EF(18);
+      ctx.fillText('🍳',0,0);
+      ctx.restore();
+    }
   }
-  // Boy (blink when caught)
+
+  // Boy
   if(s.phase!=='caught'||Math.floor(now/110)%2===0){
     ctx.font=EF(Math.floor(CELL*.82));
     ctx.fillText('👦',s.boy.x*CELL+CELL/2,s.boy.y*CELL+CELL/2);
   }
+
   // Overlays
   if(s.phase==='idle'){
     ctx.fillStyle='rgba(255,240,248,0.88)';rr(0,0,W,H,12);ctx.fill();
     ctx.font=EF(52);ctx.textAlign='center';ctx.fillText('🍭',W/2,H/2-52);
     ctx.font='bold 26px sans-serif';ctx.fillStyle='#B5005E';ctx.fillText('Candy Crushed',W/2,H/2+8);
-    ctx.font='14px sans-serif';ctx.fillStyle='#7A0040';ctx.fillText('Collect candy · Avoid the girl!',W/2,H/2+38);
+    ctx.font='14px sans-serif';ctx.fillStyle='#7A0040';ctx.fillText('Collect candy · Avoid the wife!',W/2,H/2+38);
   }
+
   if(s.phase==='caught'){
-    ctx.fillStyle='rgba(255,80,150,0.12)';rr(0,0,W,H,12);ctx.fill();
-    ctx.font='bold 24px sans-serif';ctx.fillStyle='#B5005E';ctx.textAlign='center';
-    ctx.fillText('💔 Caught! Respawning...',W/2,H/2);
+    ctx.fillStyle='rgba(200,0,30,0.14)';rr(0,0,W,H,12);ctx.fill();
+    // Flash red
+    if(Math.floor(now/120)%2===0){
+      ctx.fillStyle='rgba(255,0,0,0.06)';rr(0,0,W,H,12);ctx.fill();
+    }
+    ctx.font=EF(36);ctx.textAlign='center';ctx.fillText('👩',W/2-28,H/2-10);
+    ctx.font='bold 22px sans-serif';ctx.fillStyle='#8B0000';
+    ctx.fillText(s.catchMsg,W/2,H/2+26);
+    ctx.font='13px sans-serif';ctx.fillStyle='#5A0000';
+    ctx.fillText('Respawning...',W/2,H/2+52);
   }
+
   if(s.phase==='gameover'){
-    ctx.fillStyle='rgba(255,240,248,0.93)';rr(0,0,W,H,12);ctx.fill();
-    ctx.font=EF(44);ctx.textAlign='center';ctx.fillText('💔',W/2,H/2-68);
-    ctx.font='bold 28px sans-serif';ctx.fillStyle='#B5005E';ctx.fillText('Candy Crushed!',W/2,H/2-16);
-    ctx.font='20px sans-serif';ctx.fillStyle='#7A0040';ctx.fillText('Final Score: '+s.score,W/2,H/2+22);
-    ctx.font='14px sans-serif';ctx.fillText('She got you every time 😅',W/2,H/2+52);
+    ctx.fillStyle='rgba(255,235,235,0.95)';rr(0,0,W,H,12);ctx.fill();
+    ctx.font=EF(48);ctx.textAlign='center';ctx.fillText('🛋️',W/2,H/2-72);
+    ctx.font='bold 26px sans-serif';ctx.fillStyle='#8B0000';
+    ctx.fillText('Too bad...', W/2, H/2-18);
+    ctx.font='bold 20px sans-serif';ctx.fillStyle='#B00020';
+    ctx.fillText('You get to sleep on the couch now.',W/2,H/2+16);
+    ctx.font='15px sans-serif';ctx.fillStyle='#7A0040';
+    ctx.fillText('Final Score: '+s.score,W/2,H/2+46);
+    ctx.font='13px sans-serif';ctx.fillStyle='#999';
+    ctx.fillText('Should\'ve hidden the candy better 😬',W/2,H/2+72);
   }
 }
 
@@ -160,18 +266,16 @@ function loop(now){
         gs.lm=now;
       }
     }
-    // Move girl
+    // Move wife — BFS most of the time, tiny random factor at low levels
     if(now-gs.lg>=gs.gi){
       gs.lg=now;
-      const dx=gs.boy.x-gs.girl.x,dy=gs.boy.y-gs.girl.y;
-      if(Math.random()<0.12){
+      const randomChance=Math.max(0,0.08-(gs.level-1)*0.015);
+      if(Math.random()<randomChance){
         const d=[[-1,0],[1,0],[0,-1],[0,1]][Math.floor(Math.random()*4)];
-        gs.girl.x=Math.max(0,Math.min(COLS-1,gs.girl.x+d[0]));
-        gs.girl.y=Math.max(0,Math.min(ROWS-1,gs.girl.y+d[1]));
-      } else if(Math.abs(dx)>=Math.abs(dy)){
-        gs.girl.x=Math.max(0,Math.min(COLS-1,gs.girl.x+Math.sign(dx)));
+        gs.wife.x=Math.max(0,Math.min(COLS-1,gs.wife.x+d[0]));
+        gs.wife.y=Math.max(0,Math.min(ROWS-1,gs.wife.y+d[1]));
       } else {
-        gs.girl.y=Math.max(0,Math.min(ROWS-1,gs.girl.y+Math.sign(dy)));
+        bfsMove(gs);
       }
     }
     // Spawn candy
@@ -185,16 +289,17 @@ function loop(now){
       const nl=Math.floor(gs.score/80)+1;
       if(nl>gs.level){
         gs.level=nl;
-        gs.gi=Math.max(75,220-(gs.level-1)*18);
+        gs.gi=Math.max(65,190-(gs.level-1)*16);
         gs.mi=Math.max(85,130-(gs.level-1)*4);
         document.getElementById('cg-lv').textContent=gs.level;
       }
       if(gs.cs.length<3)spawn(gs);
     }
     // Catch
-    if(gs.girl.x===gs.boy.x&&gs.girl.y===gs.boy.y){
+    if(gs.wife.x===gs.boy.x&&gs.wife.y===gs.boy.y){
       gs.lives--;
       document.getElementById('cg-l').textContent=gs.lives>0?'❤️'.repeat(gs.lives):'💔';
+      gs.catchMsg=CATCH_MSGS[Math.floor(Math.random()*CATCH_MSGS.length)];
       if(gs.lives<=0){
         gs.phase='gameover';on=false;
         document.getElementById('btn-s').style.display='none';
@@ -204,9 +309,9 @@ function loop(now){
       gs.phase='caught';draw(gs,now);
       setTimeout(()=>{
         if(!gs)return;
-        gs.boy={x:1,y:1};gs.girl={x:COLS-2,y:ROWS-2};
+        gs.boy={x:1,y:1};gs.wife={x:COLS-2,y:ROWS-2};
         gs.phase='playing';raf=requestAnimationFrame(loop);
-      },1400);return;
+      },1600);return;
     }
   }
   draw(gs,now);
